@@ -19,13 +19,14 @@ import {
 import { getPm25Band, getPsiBand } from './utils/psiBands';
 
 export default function App() {
-  const [scenario, setScenario] = useState<ScenarioPreset>('baseline');
+  const [scenario, setScenario] = useState<ScenarioPreset>('live');
   const [selectedRegion, setSelectedRegion] = useState<RegionId>('central');
   const [jitterSeed, setJitterSeed] = useState<number>(0);
   const [snapshot, setSnapshot] = useState<AirQualitySnapshot>(() =>
     createSimulatedSnapshot('baseline', 0)
   );
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(true);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [isDark, setIsDark] = useState<boolean>(false);
 
   useEffect(() => {
@@ -40,9 +41,16 @@ export default function App() {
   const loadScenario = useCallback(
     async (nextScenario: ScenarioPreset, nextSeed: number) => {
       setIsRefreshing(true);
+      setApiError(null);
       try {
         const data = await fetchAirQualitySnapshot(nextScenario, nextSeed);
         setSnapshot(data);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to fetch live readings from /api/psi';
+        setApiError(msg);
       } finally {
         setIsRefreshing(false);
       }
@@ -50,10 +58,14 @@ export default function App() {
     []
   );
 
+  useEffect(() => {
+    void loadScenario('live', 0);
+  }, [loadScenario]);
+
   const handleScenarioChange = (nextScenario: ScenarioPreset) => {
     setScenario(nextScenario);
-    void loadScenario(nextScenario, 0);
     setJitterSeed(0);
+    void loadScenario(nextScenario, 0);
   };
 
   const handleRefresh = () => {
@@ -124,6 +136,24 @@ export default function App() {
       <TopBar onRefresh={handleRefresh} isRefreshing={isRefreshing} />
 
       <main className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+        {apiError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-5 py-3 text-xs text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-200"
+          >
+            <span>
+              Live API warning: {apiError}. Displaying last available readings.
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadScenario('live', 0)}
+              className="rounded-md border border-rose-300 bg-white px-3 py-1 font-medium text-rose-800 hover:bg-rose-50 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200 cursor-pointer"
+            >
+              Retry Live Feed
+            </button>
+          </div>
+        )}
+
         {/* Overview Header & Workspace Controls */}
         <section
           id="overview"
@@ -137,7 +167,11 @@ export default function App() {
                 Updated {snapshot.updatedAtSgt}
               </span>
               <span aria-hidden="true">·</span>
-              <span>Simulated Frontend Feed</span>
+              <span>
+                {snapshot.sourceMode === 'api'
+                  ? 'Live data.gov.sg Feed'
+                  : 'Simulated Scenario Preview'}
+              </span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl dark:text-white text-balance">
               Singapore Live PSI &amp; Haze Tracker
@@ -145,15 +179,15 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Scenario Preview Switcher */}
+            {/* Data Source / Scenario Switcher */}
             <div
               role="group"
-              aria-label="Haze condition scenario preview"
+              aria-label="Data source and scenario preview"
               className="flex items-center rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800"
             >
               {(
                 [
-                  { id: 'baseline', label: 'Normal Day' },
+                  { id: 'live', label: 'Live NEA Feed' },
                   { id: 'moderate_haze', label: 'Moderate Haze' },
                   { id: 'severe_haze', label: 'Severe Haze' },
                 ] as const
@@ -334,7 +368,7 @@ export default function App() {
             SG HazeWatch · Singapore Regional PSI &amp; PM2.5 Air Quality Dashboard
           </span>
           <span>
-            Frontend preview using NEA PSI band thresholds · Ready for data.gov.sg API integration
+            Live PSI telemetry sourced from data.gov.sg via /api/psi · NEA PSI band thresholds
           </span>
         </div>
       </footer>

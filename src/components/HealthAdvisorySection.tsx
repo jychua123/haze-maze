@@ -126,7 +126,7 @@ export const HealthAdvisorySection: React.FC<HealthAdvisorySectionProps> = ({
         </div>
       </div>
 
-      {/* Collapsible API Connection Reference for Developer */}
+      {/* Collapsible Serverless Endpoint Details */}
       <div className="border border-slate-200 bg-white rounded-xl dark:border-slate-800 dark:bg-slate-900">
         <button
           type="button"
@@ -135,7 +135,7 @@ export const HealthAdvisorySection: React.FC<HealthAdvisorySectionProps> = ({
           className="flex w-full items-center justify-between px-5 py-3.5 text-left text-xs font-medium text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white cursor-pointer"
         >
           <span>
-            Frontend Preview Mode · Ready for NEA / data.gov.sg Live API Connection
+            Serverless Telemetry Proxy · Connected to data.gov.sg Real-Time PSI API
           </span>
           {showApiBlueprint ? (
             <ChevronUp className="h-4 w-4 text-slate-400" aria-hidden="true" />
@@ -147,19 +147,19 @@ export const HealthAdvisorySection: React.FC<HealthAdvisorySectionProps> = ({
         {showApiBlueprint && (
           <div className="border-t border-slate-200 px-5 py-4 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300 space-y-2">
             <p>
-              This interface currently uses simulated regional scenarios via{' '}
+              Live readings are fetched server-side via{' '}
               <code className="font-mono text-slate-900 dark:text-slate-100">
-                src/services/psiService.ts
-              </code>
-              . To connect live Singapore NEA telemetry later, fetch{' '}
-              <code className="font-mono text-slate-900 dark:text-slate-100">
-                https://api.data.gov.sg/v1/environment/psi
+                /api/psi
               </code>{' '}
-              and pass the response directly into{' '}
+              (handler in <code className="font-mono text-slate-900 dark:text-slate-100">/api/psi.ts</code>) from{' '}
               <code className="font-mono text-slate-900 dark:text-slate-100">
-                mapNeaApiToSnapshot(payload)
+                https://api-open.data.gov.sg/v2/real-time/api/psi
               </code>
-              .
+              . Service health is available at{' '}
+              <code className="font-mono text-slate-900 dark:text-slate-100">
+                /api/health
+              </code>{' '}
+              (<code className="font-mono text-slate-900 dark:text-slate-100">/api/health.ts</code>).
             </p>
           </div>
         )}

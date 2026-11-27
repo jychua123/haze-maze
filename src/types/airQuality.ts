@@ -9,7 +9,7 @@ export type PsiBandKey =
 
 export type Pm25BandKey = 'normal' | 'elevated' | 'high' | 'very_high';
 
-export type ScenarioPreset = 'baseline' | 'moderate_haze' | 'severe_haze';
+export type ScenarioPreset = 'live' | 'baseline' | 'moderate_haze' | 'severe_haze';
 
 export interface Coordinates {
   latitude: number;
@@ -72,33 +72,24 @@ export interface AirQualitySnapshot {
 }
 
 /**
- * Shape matching Singapore NEA / data.gov.sg v1/environment/psi payload
- * so connecting the live endpoint later requires only swapping the fetcher.
+ * Payload returned by serverless /api/psi (sourced from https://api-open.data.gov.sg/v2/real-time/api/psi)
  */
-export interface NeaPsiApiResponse {
-  region_metadata: Array<{
-    name: RegionId | 'national';
-    label_location: Coordinates;
+export interface ServerlessPsiItem {
+  date: string;
+  updatedTimestamp: string;
+  timestamp: string;
+  readings: Record<string, Record<RegionId, number>>;
+}
+
+export interface ServerlessPsiApiPayload {
+  source: string;
+  endpoint: string;
+  updatedTimestamp: string;
+  timestamp: string;
+  regionMetadata: Array<{
+    name: RegionId;
+    labelLocation: Coordinates;
   }>;
-  items: Array<{
-    timestamp: string;
-    update_timestamp: string;
-    readings: {
-      o3_sub_index: Record<RegionId | 'national', number>;
-      pm10_twenty_four_hourly: Record<RegionId | 'national', number>;
-      pm10_sub_index: Record<RegionId | 'national', number>;
-      co_sub_index: Record<RegionId | 'national', number>;
-      pm25_twenty_four_hourly: Record<RegionId | 'national', number>;
-      so2_sub_index: Record<RegionId | 'national', number>;
-      co_eight_hour_max: Record<RegionId | 'national', number>;
-      no2_one_hour_max: Record<RegionId | 'national', number>;
-      so2_twenty_four_hourly: Record<RegionId | 'national', number>;
-      pm25_sub_index: Record<RegionId | 'national', number>;
-      psi_twenty_four_hourly: Record<RegionId | 'national', number>;
-      o3_eight_hour_max: Record<RegionId | 'national', number>;
-    };
-  }>;
-  api_info: {
-    status: string;
-  };
+  latestItem: ServerlessPsiItem;
+  hourlyHistory: ServerlessPsiItem[];
 }

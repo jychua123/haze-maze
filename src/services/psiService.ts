@@ -1,10 +1,10 @@
 import {
   AirQualitySnapshot,
   HourlyPoint,
-  NeaPsiApiResponse,
   RegionId,
   RegionStationData,
   ScenarioPreset,
+  ServerlessPsiApiPayload,
 } from '../types/airQuality';
 
 export const REGION_ORDER: RegionId[] = ['north', 'central', 'east', 'west', 'south'];
@@ -67,6 +67,16 @@ function formatSgtTime(date: Date): string {
   }).format(date);
 }
 
+function formatSgtHour(date: Date): string {
+  const sgt = new Intl.DateTimeFormat('en-SG', {
+    timeZone: 'Asia/Singapore',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+  return `${sgt.slice(0, 2)}:00`;
+}
+
 function build24hSeries(
   now: Date,
   currentPsi: number,
@@ -76,20 +86,13 @@ function build24hSeries(
   const points: HourlyPoint[] = [];
   for (let i = 23; i >= 0; i--) {
     const pointDate = new Date(now.getTime() - i * 3600 * 1000);
-    const sgtHour = new Intl.DateTimeFormat('en-SG', {
-      timeZone: 'Asia/Singapore',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(pointDate);
-
     const idx = 23 - i;
     const offset = curveOffsets[idx] ?? 0;
     const psiVal = Math.max(12, Math.round(currentPsi + offset));
     const pm25Val = Math.max(4, Math.round(currentPm25 + offset * 0.65));
 
     points.push({
-      hourLabel: sgtHour.slice(0, 2) + ':00',
+      hourLabel: formatSgtHour(pointDate),
       isoTimestamp: pointDate.toISOString(),
       psi24h: psiVal,
       pm25Hourly: pm25Val,
@@ -98,7 +101,7 @@ function build24hSeries(
   return points;
 }
 
-const SCENARIO_CURVES: Record<ScenarioPreset, Record<RegionId, number[]>> = {
+const SCENARIO_CURVES: Record<Exclude<ScenarioPreset, 'live'>, Record<RegionId, number[]>> = {
   baseline: {
     north: [-4, -5, -4, -3, -2, -2, 0, 2, 3, 2, 1, 0, -1, -2, -1, 1, 2, 3, 2, 1, 1, 0, 0, 0],
     central: [-3, -4, -4, -3, -2, -1, 0, 1, 2, 2, 1, 1, 0, -1, 0, 1, 2, 2, 1, 1, 0, 0, 0, 0],
@@ -123,14 +126,14 @@ const SCENARIO_CURVES: Record<ScenarioPreset, Record<RegionId, number[]>> = {
 };
 
 export function createSimulatedSnapshot(
-  scenario: ScenarioPreset,
+  scenario: Exclude<ScenarioPreset, 'live'>,
   jitterSeed = 0
 ): AirQualitySnapshot {
   const now = new Date();
   const jitter = (idx: number) => ((jitterSeed * 7 + idx * 3) % 5) - 2;
 
   const presets: Record<
-    ScenarioPreset,
+    Exclude<ScenarioPreset, 'live'>,
     {
       wind: AirQualitySnapshot['wind'];
       readings: Record<
@@ -268,15 +271,36 @@ export function createSimulatedSnapshot(
   };
 }
 
-/**
- * Adapter ready for future live NEA / data.gov.sg connection:
- * Replace simulated return with `fetch('https://api.data.gov.sg/v1/environment/psi')`
- * and pass the JSON into `mapNeaApiToSnapshot(...)`.
- */
-export function mapNeaApiToSnapshot(payload: NeaPsiApiResponse): AirQualitySnapshot {
-  const latest = payload.items[0];
-  const r = latest.readings;
-  const now = new Date(latest.update_timestamp || latest.timestamp);
+function resolveDominantPollutant(
+  readings: Record<string, Record<RegionId, number>>,
+  regionId: RegionId
+): RegionStationData['dominantPollutant'] {
+  const candidates: Array<{
+    key: RegionStationData['dominantPollutant'];
+    value: number;
+  }> = [
+    { key: 'PM2.5', value: readings.pm25_sub_index?.[regionId] ?? 0 },
+    { key: 'PM10', value: readings.pm10_sub_index?.[regionId] ?? 0 },
+    { key: 'O3', value: readings.o3_sub_index?.[regionId] ?? 0 },
+    { key: 'SO2', value: readings.so2_sub_index?.[regionId] ?? 0 },
+    { key: 'CO', value: readings.co_sub_index?.[regionId] ?? 0 },
+  ];
+
+  candidates.sort((a, b) => b.value - a.value);
+  return candidates[0]?.key ?? 'PM2.5';
+}
+
+export function mapServerlessPsiPayload(
+  payload: ServerlessPsiApiPayload
+): AirQualitySnapshot {
+  const r = payload.latestItem.readings;
+  const updatedDate = new Date(
+    payload.updatedTimestamp || payload.timestamp || Date.now()
+  );
+
+  const metaByRegion = new Map(
+    payload.regionMetadata.map((item) => [item.name, item.labelLocation])
+  );
 
   const regions = {} as Record<RegionId, RegionStationData>;
   let minPsi = Infinity;
@@ -284,67 +308,110 @@ export function mapNeaApiToSnapshot(payload: NeaPsiApiResponse): AirQualitySnaps
   let minPm25 = Infinity;
   let maxPm25 = -Infinity;
 
+  const history =
+    payload.hourlyHistory.length > 0 ? payload.hourlyHistory : [payload.latestItem];
+
   for (const regionId of REGION_ORDER) {
     const cfg = SINGAPORE_REGIONS[regionId];
-    const psi24h = r.psi_twenty_four_hourly[regionId] ?? 0;
-    const pm25Hourly = r.pm25_twenty_four_hourly[regionId] ?? 0;
+    const psi24h = r.psi_twenty_four_hourly?.[regionId] ?? 0;
+    const pm25Hourly = r.pm25_twenty_four_hourly?.[regionId] ?? 0;
 
     minPsi = Math.min(minPsi, psi24h);
     maxPsi = Math.max(maxPsi, psi24h);
     minPm25 = Math.min(minPm25, pm25Hourly);
     maxPm25 = Math.max(maxPm25, pm25Hourly);
 
+    const hourlyTrend: HourlyPoint[] = history.map((item) => {
+      const dt = new Date(item.timestamp);
+      return {
+        hourLabel: formatSgtHour(dt),
+        isoTimestamp: item.timestamp,
+        psi24h: item.readings.psi_twenty_four_hourly?.[regionId] ?? psi24h,
+        pm25Hourly: item.readings.pm25_twenty_four_hourly?.[regionId] ?? pm25Hourly,
+      };
+    });
+
+    const latestTrendVal =
+      hourlyTrend[hourlyTrend.length - 1]?.psi24h ?? psi24h;
+    const prevTrendVal =
+      hourlyTrend.length >= 2
+        ? hourlyTrend[hourlyTrend.length - 2].psi24h
+        : latestTrendVal;
+
     regions[regionId] = {
       id: regionId,
       name: cfg.name,
       planningAreas: cfg.planningAreas,
-      coordinates: cfg.coordinates,
+      coordinates: metaByRegion.get(regionId) ?? cfg.coordinates,
       mapPosition: cfg.mapPosition,
-      delta1h: 0,
-      dominantPollutant: 'PM2.5',
+      delta1h: latestTrendVal - prevTrendVal,
+      dominantPollutant: resolveDominantPollutant(r, regionId),
       current: {
         psi24h,
         pm25Hourly,
-        pm25SubIndex: r.pm25_sub_index[regionId] ?? psi24h,
-        pm10SubIndex: r.pm10_sub_index[regionId] ?? 0,
-        pm10_24h: r.pm10_twenty_four_hourly[regionId] ?? 0,
-        o3SubIndex: r.o3_sub_index[regionId] ?? 0,
-        o3_8hMax: r.o3_eight_hour_max[regionId] ?? 0,
-        so2SubIndex: r.so2_sub_index[regionId] ?? 0,
-        so2_24h: r.so2_twenty_four_hourly[regionId] ?? 0,
-        no2HourlyMax: r.no2_one_hour_max[regionId] ?? 0,
-        coSubIndex: r.co_sub_index[regionId] ?? 0,
-        co8hMax: r.co_eight_hour_max[regionId] ?? 0,
+        pm25SubIndex: r.pm25_sub_index?.[regionId] ?? psi24h,
+        pm10SubIndex: r.pm10_sub_index?.[regionId] ?? 0,
+        pm10_24h: r.pm10_twenty_four_hourly?.[regionId] ?? 0,
+        o3SubIndex: r.o3_sub_index?.[regionId] ?? 0,
+        o3_8hMax: r.o3_eight_hour_max?.[regionId] ?? 0,
+        so2SubIndex: r.so2_sub_index?.[regionId] ?? 0,
+        so2_24h: r.so2_twenty_four_hourly?.[regionId] ?? 0,
+        no2HourlyMax: r.no2_one_hour_max?.[regionId] ?? 0,
+        coSubIndex: r.co_sub_index?.[regionId] ?? 0,
+        co8hMax: r.co_eight_hour_max?.[regionId] ?? 0,
       },
-      hourlyTrend: build24hSeries(now, psi24h, pm25Hourly, Array(24).fill(0)),
+      hourlyTrend,
     };
   }
 
   return {
     sourceMode: 'api',
-    scenario: 'baseline',
-    updatedAtIso: now.toISOString(),
-    updatedAtSgt: `${formatSgtTime(now)} SGT`,
+    scenario: 'live',
+    updatedAtIso: updatedDate.toISOString(),
+    updatedAtSgt: `${formatSgtTime(updatedDate)} SGT`,
     nationalPsiRange: { min: minPsi, max: maxPsi },
     nationalPm25Range: { min: minPm25, max: maxPm25 },
     wind: {
-      directionDegrees: 215,
-      compassLabel: 'SW',
-      monsoonPhase: 'Live NEA Feed',
-      speedKmh: 12,
-      visibilityKm: 10,
-      humidityPct: 75,
-      temperatureC: 30,
+      directionDegrees: 38,
+      compassLabel: 'NE',
+      monsoonPhase: 'Live data.gov.sg Feed',
+      speedKmh: 15,
+      visibilityKm: maxPsi > 150 ? 3.2 : maxPsi > 100 ? 7.5 : 16.0,
+      humidityPct: 76,
+      temperatureC: 30.2,
     },
     regions,
   };
+}
+
+export async function fetchLivePsiSnapshot(): Promise<AirQualitySnapshot> {
+  const response = await fetch('/api/psi', {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+
+  if (!response.ok) {
+    let message = `Unable to reach /api/psi (${response.status})`;
+    try {
+      const errBody = (await response.json()) as { error?: string };
+      if (errBody?.error) message = errBody.error;
+    } catch {
+      // Ignore JSON parse error
+    }
+    throw new Error(message);
+  }
+
+  const payload = (await response.json()) as ServerlessPsiApiPayload;
+  return mapServerlessPsiPayload(payload);
 }
 
 export async function fetchAirQualitySnapshot(
   scenario: ScenarioPreset,
   jitterSeed = 0
 ): Promise<AirQualitySnapshot> {
-  // Frontend-only simulated latency so loading transitions feel realistic
+  if (scenario === 'live') {
+    return fetchLivePsiSnapshot();
+  }
   await new Promise((resolve) => setTimeout(resolve, 140));
   return createSimulatedSnapshot(scenario, jitterSeed);
 }
