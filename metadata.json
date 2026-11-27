@@ -1,0 +1,6 @@
+{
+  "name": "SG HazeWatch",
+  "description": "Live PSI and PM2.5 air quality tracker across Singapore's five monitoring regions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
